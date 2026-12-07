@@ -26,4 +26,10 @@ public class Lesson
 
     /// <summary>Идентификатор группы.</summary>
     public string GroupId { get; set; } = string.Empty;
+
+    /// <summary>Имя преподавателя.</summary>
+    public string TeacherName { get; set; } = string.Empty;
+
+    /// <summary>Тип занятия (лекция, лаба, практика).</summary>
+    public string LessonType { get; set; } = string.Empty;
 }

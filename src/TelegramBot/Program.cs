@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ScheduleApp.Shared.Data;
 using ScheduleApp.TelegramBot.Services;
+using ScheduleApp.Parser.Services;
 using Telegram.Bot;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -21,6 +22,9 @@ var botToken = builder.Configuration["TelegramBot:BotToken"]
 
 builder.Services.AddSingleton<ITelegramBotClient>(sp => new TelegramBotClient(botToken));
 
+// HttpClientFactory для парсера сайта.
+builder.Services.AddHttpClient();
+
 // Путь к SQLite БД (общая с Shared).
 var dbPath = builder.Configuration["TelegramBot:DbPath"] ?? "Data/scheduleapp.db";
 var dbDir = Path.GetDirectoryName(dbPath);
@@ -30,6 +34,9 @@ if (!string.IsNullOrEmpty(dbDir))
 // Регистрация DbContext Shared (SQLite).
 builder.Services.AddDbContext<ScheduleAppDbContext>(options =>
     options.UseSqlite($"Data Source={dbPath}"));
+
+// Парсер сайта marsu.ru.
+builder.Services.AddSingleton<MarsRuScheduleParser>();
 
 // Сервисы бота.
 builder.Services.AddSingleton<HomeworkService>();

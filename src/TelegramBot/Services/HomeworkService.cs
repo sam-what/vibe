@@ -52,6 +52,16 @@ public class HomeworkService
     }
 
     /// <summary>
+    /// Вычисляет ближайшую дату для указанного дня недели (от сегодня inclusive).
+    /// </summary>
+    public static DateTime GetNextDateForDayOfWeek(DayOfWeek dayOfWeek)
+    {
+        var today = DateTime.Today;
+        int daysUntil = ((int)dayOfWeek - (int)today.DayOfWeek + 7) % 7;
+        return today.AddDays(daysUntil);
+    }
+
+    /// <summary>
     /// Добавить текст домашнего задания к предмету (создать или обновить напоминание).
     /// </summary>
     public bool AddHomework(string subjectUid, string subjectTitle, string homeworkText, DateTime dueDate, long chatId)
