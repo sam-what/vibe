@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/Shared/">
+    <Project Path="Shared/ScheduleApp.Shared.csproj" />
+  </Folder>
+  <Folder Name="/TelegramBot/">
+    <Project Path="TelegramBot/ScheduleApp.TelegramBot.csproj" />
+  </Folder>
+</Solution>

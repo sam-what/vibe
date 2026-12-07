@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>ScheduleApp.TelegramBot</RootNamespace>
+    <AssemblyName>ScheduleApp.TelegramBot</AssemblyName>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Ссылка на общую библиотеку с моделями, DbContext и сервисами. -->
+    <ProjectReference Include="../Shared/ScheduleApp.Shared.csproj" />
+    <!-- Ссылка на парсер расписания (получение актуального расписания группы с сайта). -->
+    <ProjectReference Include="../Parser/ScheduleApp.Parser.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Telegram.Bot" Version="22.3.0" />
+    <!-- System.Drawing.Common используется для генерации изображения с расписанием на неделю (Windows). -->
+    <PackageReference Include="System.Drawing.Common" Version="9.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
+  </ItemGroup>
+
+</Project>

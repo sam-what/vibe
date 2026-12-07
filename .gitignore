@@ -1,0 +1,34 @@
+# .NET / Visual Studio
+bin/
+obj/
+*.user
+*.suo
+*.cache
+.vs/
+.idea/
+
+# NuGet
+*.nupkg
+**/[Pp]ackages/
+project.lock.json
+
+# IDE
+.vscode/
+*.code-workspace
+
+# Railway / Docker
+.dockerignore
+.env
+appsettings.json
+appsettings.*.json
+
+# Локальная БД и логи
+*.db
+*.db-shm
+*.db-wal
+*.log
+data/
+
+# OS
+.DS_Store
+Thumbs.db

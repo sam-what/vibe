@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>ScheduleApp.Shared</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+  </ItemGroup>
+
+  <!--
+    Черновик парсерного домена (Models, DTOs, Interfaces, Enums, Exceptions)
+    не входят в слой данных по ТЗ (пять таблиц EF Core). Исключаем из компиляции, чтобы не ломать сборку.
+    Сущность TelegramUser (таблица пользователей бота с chatId) входит в общую модель и компилируется.
+  -->
+  <ItemGroup>
+    <!--
+      Парсерный домен (Models, DTOs, Interfaces) включён в сборку: эти типы необходимы
+      MarsRuScheduleParser (IScheduleParser, GroupScheduleDto, ScheduleDto).
+      Enums и Exceptions оставлены исключёнными (WeekType и общие исключения не используются парсером;
+      исключения парсера живут в ScheduleApp.Parser).
+    -->
+    <Compile Remove="Enums\**\*.cs" />
+    <Compile Remove="Exceptions\**\*.cs" />
+  </ItemGroup>
+
+</Project>
