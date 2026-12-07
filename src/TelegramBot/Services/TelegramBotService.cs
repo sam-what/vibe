@@ -11,7 +11,8 @@ using Telegram.Bot.Polling;
 namespace ScheduleApp.TelegramBot.Services;
 
 /// <summary>
-/// Основной сервис Telegram-бота: только /start и /schedule (парсинг сайта + фото расписания на неделю).
+/// Основной сервис Telegram-бота: только /start и /schedule.
+/// Расписание берётся из сохранённого снимка в SQLite (обновляется фоновым сервисом раз в час через прокси).
 /// </summary>
 public class TelegramBotService : BackgroundService
 {
@@ -129,41 +130,67 @@ public class TelegramBotService : BackgroundService
         var user = EnsureUser(chatId, null);
         var groupId = user.GroupId;
 
-        _logger.LogInformation("Парсинг расписания для группы {GroupId} по запросу пользователя {ChatId}", groupId, chatId);
+        // Пытаемся взять расписание из сохранённого снимка в БД.
+        var snapshot = _db.ScheduleSnapshots
+            .OrderByDescending(s => s.LoadedAt)
+            .FirstOrDefault();
 
-        try
+        List<ScheduleApp.Shared.Entities.Lesson> lessons;
+        bool needFetch = false;
+
+        if (snapshot is not null && !string.IsNullOrWhiteSpace(snapshot.JsonData))
         {
-            var groupDto = await _parser.ParseScheduleAsync(int.Parse(groupId), ct);
+            lessons = JsonSerializer.Deserialize<List<ScheduleApp.Shared.Entities.Lesson>>(snapshot.JsonData)
+                ?? new List<ScheduleApp.Shared.Entities.Lesson>();
+            _logger.LogInformation("Взято расписание из снимка БД: {Count} занятий", lessons.Count);
+        }
+        else
+        {
+            lessons = new List<ScheduleApp.Shared.Entities.Lesson>();
+            needFetch = true;
+            _logger.LogInformation("Снимок в БД отсутствует, будет выполнено разовое парсирование сайта");
+        }
 
-            var lessons = MapGroupDtoToLessons(groupDto);
-
-            // Сохраняем снимок в БД
-            var json = System.Text.Json.JsonSerializer.Serialize(lessons);
-            _db.ScheduleSnapshots.Add(new ScheduleSnapshot
+        // Если снимка нет — пробуем спарсить один раз (с ротацией прокси)
+        if (needFetch || lessons.Count == 0)
+        {
+            try
             {
-                GroupId = groupId,
-                JsonData = json,
-                LoadedAt = DateTime.UtcNow
-            });
-            _db.SaveChanges();
+                var groupDto = await _parser.ParseScheduleAsync(int.Parse(groupId), ct);
+                lessons = MapGroupDtoToLessons(groupDto);
 
-            var imageBytes = _imageGenerator.Generate(groupId, lessons);
+                var json = JsonSerializer.Serialize(lessons);
+                _db.ScheduleSnapshots.Add(new ScheduleSnapshot
+                {
+                    GroupId = groupId,
+                    JsonData = json,
+                    LoadedAt = DateTime.UtcNow
+                });
+                _db.SaveChanges();
 
-            using var stream = new MemoryStream(imageBytes);
-            await _botClient.SendPhoto(
-                chatId,
-                new InputFileStream(stream, "schedule.png"),
-                caption: $"📅 Расписание группы {groupId} на неделю",
-                cancellationToken: ct);
+                _logger.LogInformation("Расписание загружено с сайта: {Count} занятий", lessons.Count);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Не удалось загрузить расписание с сайта для группы {GroupId}", groupId);
+                await _botClient.SendMessage(
+                    chatId,
+                    $"⚠ Не удалось загрузить расписание с сайта.\n" +
+                    $"Попробуйте позже или обратитесь к администратору.\n" +
+                    $"Ошибка: {ex.Message}",
+                    cancellationToken: ct);
+                return;
+            }
         }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Не удалось загрузить расписание для группы {GroupId}", groupId);
-            await _botClient.SendMessage(
-                chatId,
-                $"⚠ Не удалось загрузить расписание с сайта.\nОшибка: {ex.Message}",
-                cancellationToken: ct);
-        }
+
+        var imageBytes = _imageGenerator.Generate(groupId, lessons);
+
+        using var stream = new MemoryStream(imageBytes);
+        await _botClient.SendPhoto(
+            chatId,
+            new InputFileStream(stream, "schedule.png"),
+            caption: $"📅 Расписание группы {groupId} на неделю",
+            cancellationToken: ct);
     }
 
     private static List<ScheduleApp.Shared.Entities.Lesson> MapGroupDtoToLessons(ScheduleApp.Shared.Models.GroupScheduleDto dto)
