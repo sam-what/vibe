@@ -39,6 +39,9 @@ public class HomeworkReminder
     /// <summary>Дата и время создания напоминания (UTC).</summary>
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+    /// <summary>Чат пользователя в Telegram (для рассылки напоминаний).</summary>
+    public long ChatId { get; set; }
+
     /// <summary>Идентификатор формата напоминания (ссылка на ReminderSetting).</summary>
     public int? ReminderFormatId { get; set; }
 

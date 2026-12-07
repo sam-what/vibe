@@ -17,13 +17,47 @@ public class HomeworkService
     }
 
     /// <summary>
-    /// Получить все невыполненные и выполненные напоминания о ДЗ для группы.
-    /// Возвращает список для отображения с кнопками "Сделано"/"Не сделано".
+    /// Вычисляет ближайшую дату для указанного дня недели (от сегодня inclusive).
+    /// </summary>
+    public static DateTime GetNextDateForDayOfWeek(DayOfWeek dayOfWeek)
+    {
+        var today = DateTime.Today;
+        int daysUntil = ((int)dayOfWeek - (int)today.DayOfWeek + 7) % 7;
+        return today.AddDays(daysUntil);
+    }
+
+    /// <summary>
+    /// Получить все напоминания о ДЗ для группы.
     /// </summary>
     public List<HomeworkItem> GetHomeworkList(string groupId, long chatId)
     {
         return _db.HomeworkReminders
             .Where(h => h.SubjectUid == groupId || h.SubjectUid.StartsWith(groupId))
+            .Select(h => new HomeworkItem
+            {
+                Id = h.Id,
+                SubjectTitle = h.SubjectTitle,
+                HomeworkText = h.HomeworkText,
+                DueDate = h.DueDate,
+                IsDone = h.IsDone,
+                ChatId = chatId
+            })
+            .OrderBy(h => h.DueDate)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Получить ДЗ на ближайшие N дней для группы.
+    /// </summary>
+    public List<HomeworkItem> GetHomeworkForDays(string groupId, long chatId, int daysFromNow)
+    {
+        var startDate = DateTime.Today;
+        var endDate = startDate.AddDays(daysFromNow);
+
+        return _db.HomeworkReminders
+            .Where(h => (h.SubjectUid == groupId || h.SubjectUid.StartsWith(groupId))
+                       && h.DueDate.Date >= startDate
+                       && h.DueDate.Date <= endDate)
             .Select(h => new HomeworkItem
             {
                 Id = h.Id,
@@ -52,16 +86,6 @@ public class HomeworkService
     }
 
     /// <summary>
-    /// Вычисляет ближайшую дату для указанного дня недели (от сегодня inclusive).
-    /// </summary>
-    public static DateTime GetNextDateForDayOfWeek(DayOfWeek dayOfWeek)
-    {
-        var today = DateTime.Today;
-        int daysUntil = ((int)dayOfWeek - (int)today.DayOfWeek + 7) % 7;
-        return today.AddDays(daysUntil);
-    }
-
-    /// <summary>
     /// Добавить текст домашнего задания к предмету (создать или обновить напоминание).
     /// </summary>
     public bool AddHomework(string subjectUid, string subjectTitle, string homeworkText, DateTime dueDate, long chatId)
@@ -86,7 +110,8 @@ public class HomeworkService
             DueDate = dueDate,
             IsDone = false,
             CreatedAt = DateTime.UtcNow,
-            RemindBeforeMinutes = 60
+            RemindBeforeMinutes = 60,
+            ChatId = chatId
         };
 
         _db.HomeworkReminders.Add(reminder);
@@ -95,7 +120,7 @@ public class HomeworkService
     }
 
     /// <summary>
-    /// Получить все невыполненные ДЗ (для напоминаний).
+    /// Получить все невыполненные ДЗ (для фоновых напоминаний).
     /// </summary>
     public List<HomeworkItem> GetPendingHomework(long chatId)
     {
@@ -112,5 +137,25 @@ public class HomeworkService
             })
             .OrderBy(h => h.DueDate)
             .ToList();
+    }
+
+    /// <summary>
+    /// Получить все чаты пользователей для рассылки уведомлений.
+    /// </summary>
+    public List<long> GetAllChatIds()
+    {
+        return _db.TelegramUsers
+            .Where(u => u.NotificationsEnabled)
+            .Select(u => u.ChatId)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Получить настройки уведомлений пользователя (минуты до пары).
+    /// </summary>
+    public int GetNotifyBeforeMinutes(long chatId)
+    {
+        var user = _db.TelegramUsers.FirstOrDefault(u => u.ChatId == chatId);
+        return user?.NotifyBeforeMinutes ?? 10;
     }
 }

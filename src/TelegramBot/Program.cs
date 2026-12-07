@@ -25,7 +25,7 @@ builder.Services.AddSingleton<ITelegramBotClient>(sp => new TelegramBotClient(bo
 // HttpClientFactory для парсера сайта.
 builder.Services.AddHttpClient();
 
-// Путь к SQLite БД (общая с Shared).
+// Путь к SQLite БД.
 var dbPath = builder.Configuration["TelegramBot:DbPath"] ?? "Data/scheduleapp.db";
 var dbDir = Path.GetDirectoryName(dbPath);
 if (!string.IsNullOrEmpty(dbDir))
@@ -41,11 +41,13 @@ builder.Services.AddSingleton<MarsRuScheduleParser>();
 // Сервисы бота.
 builder.Services.AddSingleton<HomeworkService>();
 builder.Services.AddSingleton<ScheduleImageGenerator>();
+
+// Фоновые сервисы: бот (polling) и напоминания (проверка пар + автообновление).
 builder.Services.AddHostedService<TelegramBotService>();
+builder.Services.AddHostedService<ReminderBackgroundService>();
 
 var app = builder.Build();
 
-// Применяем миграции / создаём БД при старте (обеспечивает наличие таблиц Shared).
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<ScheduleAppDbContext>();

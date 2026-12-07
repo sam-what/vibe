@@ -1,10 +1,7 @@
-using System.Collections.Generic;
-using System.Linq;
 using System.Text.Json;
 using ScheduleApp.Shared.Data;
 using ScheduleApp.Shared.Entities;
 using ScheduleApp.Parser.Services;
-using ScheduleApp.Shared.Models;
 using Microsoft.Extensions.Logging;
 using Telegram.Bot;
 using Telegram.Bot.Types;
@@ -28,9 +25,7 @@ public class TelegramBotService : BackgroundService
     private readonly ILogger<TelegramBotService> _logger;
 
     // Временное состояние пользователя для многошагового добавления ДЗ.
-    // chatId -> выбранный день недели (после нажатия кнопки дня).
     private static readonly Dictionary<long, DayOfWeek> _awaitingHomeworkDay = new();
-    // chatId -> (день недели, название предмета) (после ввода предмета).
     private static readonly Dictionary<long, (DayOfWeek Day, string SubjectTitle)> _awaitingHomeworkSubject = new();
 
     public TelegramBotService(
@@ -59,7 +54,6 @@ public class TelegramBotService : BackgroundService
             cancellationToken: stoppingToken);
     }
 
-    /// <summary>Обработка входящего сообщения (команда или текст).</summary>
     public async Task HandleMessageAsync(Message message, CancellationToken ct)
     {
         if (message.Text is not { } text)
@@ -68,7 +62,6 @@ public class TelegramBotService : BackgroundService
         var chatId = message.Chat.Id;
         var userName = message.Chat.Username ?? message.Chat.FirstName ?? string.Empty;
 
-        // Регистрация пользователя в общей БД (хранение chatId для рассылок).
         EnsureUser(chatId, userName);
 
         if (text.StartsWith('/'))
@@ -77,7 +70,7 @@ public class TelegramBotService : BackgroundService
             return;
         }
 
-        // Этап 2: пользователь вводит название предмета после выбора дня недели.
+        // Этап 2: ввод предмета после выбора дня недели.
         if (_awaitingHomeworkSubject.TryGetValue(chatId, out var pendingSubject))
         {
             _awaitingHomeworkSubject.Remove(chatId);
@@ -85,11 +78,10 @@ public class TelegramBotService : BackgroundService
             return;
         }
 
-        // Этап 3: пользователь вводит текст ДЗ после ввода предмета.
+        // Этап 3: ввод текста ДЗ.
         if (_awaitingHomeworkDay.TryGetValue(chatId, out var pendingDay))
         {
             _awaitingHomeworkDay.Remove(chatId);
-            // Ожидаем формат: Текст ДЗ
             await HandleHomeworkTextInputAsync(chatId, pendingDay, text.Trim(), ct);
             return;
         }
@@ -100,7 +92,6 @@ public class TelegramBotService : BackgroundService
             cancellationToken: ct);
     }
 
-    /// <summary>Обработка callback-запросов от inline-кнопок.</summary>
     public async Task HandleCallbackQueryAsync(CallbackQuery callback, CancellationToken ct)
     {
         if (callback.Message is null || callback.Data is null)
@@ -110,7 +101,6 @@ public class TelegramBotService : BackgroundService
         var messageId = callback.Message.MessageId;
         var data = callback.Data;
 
-        // Сначала подтверждаем получение callback (убирает "часики" у кнопки).
         await _botClient.AnswerCallbackQuery(callback.Id, cancellationToken: ct);
 
         switch (data)
@@ -127,9 +117,14 @@ public class TelegramBotService : BackgroundService
             case "menu_help":
                 await SendHelpAsync(chatId, ct);
                 break;
+            case "menu_today":
+                await SendTodayScheduleAsync(chatId, ct);
+                break;
+            case "menu_next":
+                await SendNextLessonsAsync(chatId, ct);
+                break;
             case "hw_done":
             case "hw_pending":
-                // Обработка вида: hw_done:<id> или hw_pending:<id>
                 if (data.Contains(':'))
                 {
                     var parts = data.Split(':');
@@ -139,7 +134,6 @@ public class TelegramBotService : BackgroundService
                 }
                 break;
             case "hw_add":
-                // Показываем выбор дня недели для добавления ДЗ.
                 await SendHomeworkDaySelection(chatId, ct);
                 break;
             case "hw_day_mon":
@@ -149,7 +143,6 @@ public class TelegramBotService : BackgroundService
             case "hw_day_fri":
             case "hw_day_sat":
             case "hw_day_sun":
-                // Выбран день недели — переходим к вводу предмета.
                 var day = data switch
                 {
                     "hw_day_mon" => DayOfWeek.Monday,
@@ -175,8 +168,7 @@ public class TelegramBotService : BackgroundService
                 };
                 await _botClient.SendMessage(
                     chatId,
-                    $"📅 Выбран день: <b>{dayName}</b>.\n\n" +
-                    $"Теперь напишите название предмета (например: Математика):",
+                    $"📅 День: <b>{dayName}</b>\n\nТеперь напишите название предмета (например: Математика):",
                     parseMode: Telegram.Bot.Types.Enums.ParseMode.Html,
                     cancellationToken: ct);
                 break;
@@ -210,6 +202,12 @@ public class TelegramBotService : BackgroundService
             case "/schedule":
                 await SendWeeklyScheduleImageAsync(chatId, ct);
                 break;
+            case "/today":
+                await SendTodayScheduleAsync(chatId, ct);
+                break;
+            case "/next":
+                await SendNextLessonsAsync(chatId, ct);
+                break;
             case "/homework":
             case "/hw":
                 await SendHomeworkListAsync(chatId, null, ct);
@@ -242,7 +240,12 @@ public class TelegramBotService : BackgroundService
             },
             new []
             {
-                InlineKeyboardButton.WithCallbackData("⚙ Настройки формата", "menu_settings"),
+                InlineKeyboardButton.WithCallbackData("📆 Сегодня", "menu_today"),
+                InlineKeyboardButton.WithCallbackData("⏭ Ближайшие пары", "menu_next"),
+            },
+            new []
+            {
+                InlineKeyboardButton.WithCallbackData("⚙ Настройки", "menu_settings"),
                 InlineKeyboardButton.WithCallbackData("❓ Помощь", "menu_help"),
             }
         });
@@ -265,12 +268,13 @@ public class TelegramBotService : BackgroundService
 
             /start — главное меню с кнопками
             /schedule — расписание на неделю (изображение)
-            /homework — список домашних заданий с кнопками ✅/❌
-            /settings — настройки формата уведомлений
+            /today — расписание на сегодня
+            /next — ближайшие пары
+            /homework — список домашних заданий ✅/❌
+            /settings — настройки уведомлений
 
-            Для добавления ДЗ выберите "Добавить ДЗ" в меню ДЗ,
-            затем выберите день недели, предмет и напишите текст задания.
-            ДЗ будет показано в расписании на ближайшую такую пару.
+            Для добавления ДЗ выберите «Добавить ДЗ» → день недели → предмет → текст.
+            ДЗ привяжется к ближайшей такой паре и покажется на фото расписания.
             """;
         await _botClient.SendMessage(chatId, text, cancellationToken: ct);
     }
@@ -283,7 +287,7 @@ public class TelegramBotService : BackgroundService
                    $"Шаблон: {user.FormatTemplate}\n" +
                    $"Уведомления: {(user.NotificationsEnabled ? "включены" : "выключены")}\n" +
                    $"Напоминать за: {user.NotifyBeforeMinutes} мин. до пары\n\n" +
-                   $"Плейсхолдеры шаблона: {{subject}}, {{time}}, {{location}}";
+                   $"Плейсхолдеры: {{subject}}, {{time}}, {{location}}";
         await _botClient.SendMessage(chatId, text, cancellationToken: ct);
     }
 
@@ -296,7 +300,92 @@ public class TelegramBotService : BackgroundService
         var user = EnsureUser(chatId, null);
         var groupId = user.GroupId;
 
-        // Пытаемся загрузить расписание из сохранённого снимка.
+        var lessons = await GetLessonsForGroupAsync(groupId, ct);
+        var homeworks = _homeworkService.GetHomeworkList(groupId, chatId);
+
+        var imageBytes = _imageGenerator.Generate(groupId, lessons, homeworks);
+
+        using var stream = new MemoryStream(imageBytes);
+        await _botClient.SendPhoto(
+            chatId,
+            new InputFileStream(stream, "schedule.png"),
+            caption: $"📅 Расписание группы {groupId} на неделю",
+            cancellationToken: ct);
+    }
+
+    private async Task SendTodayScheduleAsync(long chatId, CancellationToken ct)
+    {
+        var user = EnsureUser(chatId, null);
+        var groupId = user.GroupId;
+
+        var lessons = await GetLessonsForGroupAsync(groupId, ct);
+        var today = DateTime.Today;
+        var todayLessons = lessons
+            .Where(l => l.StartTime.Date == today)
+            .OrderBy(l => l.StartTime)
+            .ToList();
+
+        if (todayLessons.Count == 0)
+        {
+            await _botClient.SendMessage(
+                chatId,
+                $"📆 На сегодня ({today:dd.MM}) пар нет.",
+                cancellationToken: ct);
+            return;
+        }
+
+        var homeworks = _homeworkService.GetHomeworkList(groupId, chatId);
+        var lines = todayLessons.Select(l =>
+        {
+            var hw = homeworks.FirstOrDefault(h =>
+                !h.IsDone &&
+                h.SubjectTitle.Equals(l.SubjectTitle, StringComparison.OrdinalIgnoreCase));
+            var hwText = hw is not null ? $"\n   ⚠ ДЗ: {hw.HomeworkText}" : string.Empty;
+            return $"🕒 {l.StartTime:HH:mm}–{l.EndTime:HH:mm}\n   📚 {l.SubjectTitle}\n   📍 {l.Location}{hwText}";
+        });
+
+        var text = $"📆 Расписание на сегодня ({today:dd.MM}):\n\n" + string.Join("\n\n", lines);
+        await _botClient.SendMessage(chatId, text, cancellationToken: ct);
+    }
+
+    private async Task SendNextLessonsAsync(long chatId, CancellationToken ct)
+    {
+        var user = EnsureUser(chatId, null);
+        var groupId = user.GroupId;
+
+        var lessons = await GetLessonsForGroupAsync(groupId, ct);
+        var now = DateTime.UtcNow;
+        var nextLessons = lessons
+            .Where(l => l.StartTime > now)
+            .OrderBy(l => l.StartTime)
+            .Take(5)
+            .ToList();
+
+        if (nextLessons.Count == 0)
+        {
+            await _botClient.SendMessage(
+                chatId,
+                "⏭ Ближайших пар нет.",
+                cancellationToken: ct);
+            return;
+        }
+
+        var homeworks = _homeworkService.GetHomeworkList(groupId, chatId);
+        var lines = nextLessons.Select(l =>
+        {
+            var hw = homeworks.FirstOrDefault(h =>
+                !h.IsDone &&
+                h.SubjectTitle.Equals(l.SubjectTitle, StringComparison.OrdinalIgnoreCase));
+            var hwText = hw is not null ? $"\n   ⚠ ДЗ: {hw.HomeworkText}" : string.Empty;
+            return $"🕒 {l.StartTime:dd.MM HH:mm}–{l.EndTime:HH:mm}\n   📚 {l.SubjectTitle}\n   📍 {l.Location}{hwText}";
+        });
+
+        var text = $"⏭ Ближайшие пары:\n\n" + string.Join("\n\n", lines);
+        await _botClient.SendMessage(chatId, text, cancellationToken: ct);
+    }
+
+    private async Task<List<ScheduleApp.Shared.Entities.Lesson>> GetLessonsForGroupAsync(string groupId, CancellationToken ct)
+    {
         var snapshot = _db.ScheduleSnapshots
             .OrderByDescending(s => s.LoadedAt)
             .FirstOrDefault();
@@ -315,18 +404,14 @@ public class TelegramBotService : BackgroundService
             needFetch = true;
         }
 
-        // Если снимка нет — пробуем спарсить с сайта автоматически.
         if (needFetch || lessons.Count == 0)
         {
             try
             {
-                _logger.LogInformation("Снимок расписания пуст, пробуем загрузить с сайта для группы {GroupId}", groupId);
+                _logger.LogInformation("Загрузка расписания с сайта для группы {GroupId}", groupId);
                 var groupDto = await _parser.ParseScheduleAsync(int.Parse(groupId), ct);
-
-                // Конвертируем GroupScheduleDto в плоский список Lesson для отображения.
                 lessons = MapGroupDtoToLessons(groupDto);
 
-                // Сохраняем снимок в БД.
                 var json = JsonSerializer.Serialize(lessons);
                 _db.ScheduleSnapshots.Add(new ScheduleSnapshot
                 {
@@ -336,32 +421,20 @@ public class TelegramBotService : BackgroundService
                 });
                 _db.SaveChanges();
 
-                _logger.LogInformation("Расписание загружено с сайта: {LessonCount} занятий", lessons.Count);
+                _logger.LogInformation("Расписание загружено: {Count} занятий", lessons.Count);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Не удалось загрузить расписание с сайта");
                 if (lessons.Count == 0)
-                {
                     lessons = SeedDemoLessons();
-                }
             }
         }
 
-        // Получаем ДЗ для отображения на ближайших парах.
-        var homeworks = _homeworkService.GetHomeworkList(user.GroupId, chatId);
-
-        var imageBytes = _imageGenerator.Generate(groupId, lessons, homeworks);
-
-        using var stream = new MemoryStream(imageBytes);
-        await _botClient.SendPhoto(
-            chatId,
-            new InputFileStream(stream, "schedule.png"),
-            caption: $"📅 Расписание группы {groupId} на неделю",
-            cancellationToken: ct);
+        return lessons;
     }
 
-    private static List<ScheduleApp.Shared.Entities.Lesson> MapGroupDtoToLessons(GroupScheduleDto dto)
+    private static List<ScheduleApp.Shared.Entities.Lesson> MapGroupDtoToLessons(ScheduleApp.Shared.Models.GroupScheduleDto dto)
     {
         var lessons = new List<ScheduleApp.Shared.Entities.Lesson>();
         foreach (var day in dto.WeekLessons)
@@ -372,7 +445,6 @@ public class TelegramBotService : BackgroundService
 
             foreach (var lesson in day.Lessons)
             {
-                // Время начала.
                 TimeSpan startTime = TimeSpan.Parse(lesson.Time.Start);
                 TimeSpan endTime = TimeSpan.Parse(lesson.Time.End);
 
@@ -535,15 +607,13 @@ public class TelegramBotService : BackgroundService
 
         await _botClient.SendMessage(
             chatId,
-            $"📅 День: <b>{dayName}</b>\n📚 Предмет: <b>{subjectTitle}</b>\n\n" +
-            $"Теперь напишите текст домашнего задания:",
+            $"📅 День: <b>{dayName}</b>\n📚 Предмет: <b>{subjectTitle}</b>\n\nТеперь напишите текст домашнего задания:",
             parseMode: Telegram.Bot.Types.Enums.ParseMode.Html,
             cancellationToken: ct);
     }
 
     private async Task HandleHomeworkTextInputAsync(long chatId, DayOfWeek day, string homeworkText, CancellationToken ct)
     {
-        // Получаем предмет из промежуточного состояния.
         if (!_awaitingHomeworkSubject.TryGetValue(chatId, out var pending))
         {
             await _botClient.SendMessage(
@@ -568,7 +638,7 @@ public class TelegramBotService : BackgroundService
                 $"📅 День: {dueDate:dd.MM (dddd)}\n" +
                 $"📚 Предмет: {subjectTitle}\n" +
                 $"📝 Задание: {homeworkText}\n" +
-                $"🔔 Будет показано в расписании на ближайшую такую пару.",
+                $"🔔 Будет показано на ближайшей такой паре.",
                 parseMode: Telegram.Bot.Types.Enums.ParseMode.Html,
                 cancellationToken: ct);
         }
@@ -590,18 +660,13 @@ public class TelegramBotService : BackgroundService
             return;
         }
 
-        // Обновляем список с новыми статусами.
         await SendHomeworkListAsync(chatId, messageId, ct);
     }
 
     #endregion
 
-    #region Пользователи (хранение chatId в SQLite)
+    #region Пользователи
 
-    /// <summary>
-    /// Зарегистрировать пользователя в общей БД (или вернуть существующего).
-    /// Используется для рассылки уведомлений о парах и ДЗ.
-    /// </summary>
     private ScheduleApp.Shared.Entities.TelegramUser EnsureUser(long chatId, string? userName)
     {
         var user = _db.TelegramUsers.FirstOrDefault(u => u.ChatId == chatId);
@@ -611,7 +676,7 @@ public class TelegramBotService : BackgroundService
             {
                 ChatId = chatId,
                 UserName = userName ?? string.Empty,
-                GroupId = "1331", // по умолчанию, можно изменить через настройки
+                GroupId = "1331",
                 FormatTemplate = "🔔 {subject}\n🕒 {time}\n📍 {location}",
                 NotificationsEnabled = true,
                 NotifyBeforeMinutes = 10,
@@ -632,10 +697,6 @@ public class TelegramBotService : BackgroundService
     #endregion
 }
 
-/// <summary>
-/// Обработчик обновлений Telegram (реализация IUpdateHandler из Telegram.Bot.Polling).
-/// Перенаправляет сообщения и callback-запросы в TelegramBotService.
-/// </summary>
 internal class BotUpdateHandler : IUpdateHandler
 {
     private readonly TelegramBotService _service;
