@@ -27,7 +27,7 @@ appsettings.*.json
 *.db-shm
 *.db-wal
 *.log
-data/
+/data/
 
 # OS
 .DS_Store
