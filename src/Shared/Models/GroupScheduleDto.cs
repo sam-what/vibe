@@ -14,7 +14,7 @@ public sealed class GroupScheduleDto
     /// <summary>Список подгрупп.</summary>
     public List<SubgroupInfo> Subgroups { get; set; } = new();
 
-    /// <span>Занятия по дням недели.</summary>
+    /// <summary>Занятия по дням недели.</summary>
     public List<DayLesson> WeekLessons { get; set; } = new();
 
     /// <summary>Дата и время загрузки данных.</summary>
